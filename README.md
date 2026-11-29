@@ -6,7 +6,7 @@
 заземленням, TTS, логи, ліди) живе в рушії
 [v2v-demo](https://github.com/valpere/v2v-demo).
 
-**Статус:** перша реалізація; ще не перевірена наживо і не замінила бота в рушії. Вимоги й план переходу — [`docs/HANDOFF.md`](docs/HANDOFF.md).
+**Статус:** працює в проді з 2026-10-15 — замінив вбудованого бота рушія (той видалено з v2v-demo). Окрім розмови, передає рушію платежі Telegram Stars (`pre_checkout_query`, `successful_payment`).
 
 ## Запуск
 
@@ -18,7 +18,8 @@
 Telegram ──► v2v-bot ──HTTP──► рушій (v2v-demo)
 ```
 
-Інші фронтенди того ж рушія: [v2v-tma](https://github.com/valpere/v2v-tma) (Telegram Mini App).
+Інші фронтенди того ж рушія: [v2v-tma](https://github.com/valpere/v2v-tma) (Telegram Mini App),
+[v2v-web](https://github.com/valpere/v2v-web) (звичайний веб).
 
 ## Ліцензія
 
