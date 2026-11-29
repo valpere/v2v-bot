@@ -26,7 +26,7 @@ const apologyLine = "Вибачте, щось пішло не так — спр�
 // owner's site (this bot is a portfolio / pitch artifact), one resource per row
 // (UK · EN), then the prompt. Sent with HTML parse mode by SendButtons; keep the
 // <a> tags balanced — Telegram rejects the whole message otherwise.
-const pickerIntro = `<a href="https://valpere.github.io/uk/portfolio/">Мій портфоліо</a> · <a href="https://valpere.github.io/portfolio/">My Portfolio</a>
+const pickerIntro = `<a href="https://valpere.github.io/uk/portfolio/">Моє портфоліо</a> · <a href="https://valpere.github.io/portfolio/">My Portfolio</a>
 <a href="https://valpere.github.io/uk/projects/">Мої проєкти</a> · <a href="https://valpere.github.io/projects/">My Projects</a>
 <a href="https://valpere.github.io/uk/mvb/">Мої брифи</a> · <a href="https://valpere.github.io/mvb/">My Briefs</a>
 <a href="https://valpere.github.io/uk/about/">Про мене</a> · <a href="https://valpere.github.io/about/">About Me</a>
