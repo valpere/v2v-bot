@@ -25,11 +25,21 @@ const (
 )
 
 // Event is one inbound event; set exactly one of Start, Pick, Text, Voice.
+// StartParam (only with Start) is the deep-link payload; User, with any event,
+// is the sender as Telegram reports it.
 type Event struct {
-	Start bool
-	Pick  string
-	Text  string
-	Voice *Voice
+	Start      bool
+	StartParam string
+	Pick       string
+	Text       string
+	Voice      *Voice
+	User       *User
+}
+
+// User is the sender of an event (for the engine's demo alerts and logs).
+type User struct {
+	Username  string `json:"username,omitempty"`
+	FirstName string `json:"first_name,omitempty"`
 }
 
 // Voice is an inbound OGG/Opus voice note.
@@ -46,10 +56,11 @@ type Button struct {
 
 // Message is one thing to deliver to the chat, in order.
 type Message struct {
-	Kind    string
-	Text    string
-	OGG     []byte
-	Buttons []Button
+	Kind         string
+	Text         string
+	QuickReplies []string // text only: show as reply buttons; a tap sends the label as text
+	OGG          []byte
+	Buttons      []Button
 }
 
 // Output is the engine's answer to one event. Signal is informational.
@@ -77,18 +88,21 @@ type wireVoice struct {
 }
 
 type wireRequest struct {
-	Start bool       `json:"start,omitempty"`
-	Pick  string     `json:"pick,omitempty"`
-	Text  string     `json:"text,omitempty"`
-	Voice *wireVoice `json:"voice,omitempty"`
+	Start      bool       `json:"start,omitempty"`
+	StartParam string     `json:"start_param,omitempty"`
+	Pick       string     `json:"pick,omitempty"`
+	Text       string     `json:"text,omitempty"`
+	Voice      *wireVoice `json:"voice,omitempty"`
+	User       *User      `json:"user,omitempty"`
 }
 
 type wireResponse struct {
 	Messages []struct {
-		Kind    string `json:"kind"`
-		Text    string `json:"text"`
-		OGGB64  string `json:"ogg_b64"`
-		Buttons []struct {
+		Kind         string   `json:"kind"`
+		Text         string   `json:"text"`
+		QuickReplies []string `json:"quick_replies"`
+		OGGB64       string   `json:"ogg_b64"`
+		Buttons      []struct {
 			Label string `json:"label"`
 			Data  string `json:"data"`
 		} `json:"buttons"`
@@ -99,7 +113,13 @@ type wireResponse struct {
 // Turn sends one event for chatID. It never retries: the call spends money and
 // mutates the session, so a failure is returned for the caller to report.
 func (c *Client) Turn(ctx context.Context, chatID int64, ev Event) (Output, error) {
-	req := wireRequest{Start: ev.Start, Pick: ev.Pick, Text: ev.Text}
+	req := wireRequest{Start: ev.Start, StartParam: ev.StartParam, Pick: ev.Pick, Text: ev.Text}
+	if ev.StartParam != "" && !ev.Start {
+		return Output{}, errors.New("engineclient: start_param belongs to a start event")
+	}
+	if u := ev.User; u != nil && (u.Username != "" || u.FirstName != "") {
+		req.User = u
+	}
 	kinds := 0
 	for _, set := range []bool{ev.Start, ev.Pick != "", ev.Text != "", ev.Voice != nil} {
 		if set {
@@ -137,7 +157,7 @@ func (c *Client) Turn(ctx context.Context, chatID int64, ev Event) (Output, erro
 	}
 	out := Output{Signal: wr.Signal}
 	for _, m := range wr.Messages {
-		msg := Message{Kind: m.Kind, Text: m.Text}
+		msg := Message{Kind: m.Kind, Text: m.Text, QuickReplies: m.QuickReplies}
 		if m.Kind == KindVoice {
 			if msg.OGG, err = base64.StdEncoding.DecodeString(m.OGGB64); err != nil {
 				return Output{}, fmt.Errorf("engine turn: voice: %w", err)

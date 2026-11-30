@@ -193,3 +193,40 @@ func TestPaidRetriesRateLimitAndTimeout(t *testing.T) {
 		t.Fatalf("err=%v calls=%d", err, calls.Load())
 	}
 }
+
+func TestTurnCarriesStartParamUserAndQuickReplies(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body = nil
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		io.WriteString(w, `{"messages":[{"kind":"text","text":"Вітаю","quick_replies":["A","B"]}]}`)
+	}))
+	defer srv.Close()
+	c := New(srv.URL, key, time.Second)
+
+	out, err := c.Turn(context.Background(), 1, Event{Start: true, StartParam: "shop_x", User: &User{Username: "owner", FirstName: "Олег"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := body["user"].(map[string]any)
+	if body["start_param"] != "shop_x" || u["username"] != "owner" || u["first_name"] != "Олег" {
+		t.Fatalf("request %v", body)
+	}
+	if len(out.Messages) != 1 || len(out.Messages[0].QuickReplies) != 2 || out.Messages[0].QuickReplies[1] != "B" {
+		t.Fatalf("decoded %+v", out)
+	}
+
+	// the old shape when there is nothing new to say
+	c.Turn(context.Background(), 1, Event{Start: true})
+	if len(body) != 1 {
+		t.Fatalf("plain start must stay {start:true}, got %v", body)
+	}
+	c.Turn(context.Background(), 1, Event{Text: "hi", User: &User{}})
+	if _, ok := body["user"]; ok {
+		t.Fatalf("an empty user must be omitted: %v", body)
+	}
+	// start_param belongs to start only
+	if _, err := c.Turn(context.Background(), 1, Event{Text: "hi", StartParam: "shop_x"}); err == nil {
+		t.Fatal("start_param without start: want an error")
+	}
+}
