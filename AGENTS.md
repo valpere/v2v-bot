@@ -9,7 +9,11 @@ grounded dialogue, TTS, turn/lead logs all live in the engine
 
 **Status: live since 2026-10-15** — it replaced the engine's in-process bot
 (removed from v2v-demo) and also relays Telegram Stars payments to the engine.
-The contract it implements is `docs/channel-api.md` in v2v-demo.
+The contract it implements is `docs/channel-api.md` in v2v-demo. It passes the
+`/start <payload>` deep-link payload (`start_param`) and the sender's username /
+first name (`user`) to the engine, and shows a text's `quick_replies` as a reply
+keyboard; what they mean (e.g. `shop_<slug>` demo shop tenants) is the engine's.
+Deploy the engine first: an older engine rejects the new request fields.
 
 ## Architecture
 

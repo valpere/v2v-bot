@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -105,6 +106,47 @@ func TestSendTextSplitsLongReplies(t *testing.T) {
 	for _, s := range sent {
 		if n := utf8.RuneCountInString(s); n == 0 || n > maxMessageRunes {
 			t.Fatalf("message of %d runes", n)
+		}
+	}
+}
+
+// Quick replies go out as a reply keyboard on the (last part of the) message.
+func TestSendTextKeyboard(t *testing.T) {
+	var mu sync.Mutex
+	var sent []map[string]string
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseMultipartForm(1 << 20)
+		_ = r.ParseForm()
+		mu.Lock()
+		sent = append(sent, map[string]string{"text": r.FormValue("text"), "markup": r.FormValue("reply_markup")})
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1,"chat":{"id":5}}}`))
+	})
+	if err := c.SendTextKeyboard(context.Background(), 5, "Вітаю", []string{"Що є в наявності?", "Умови доставки"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 1 {
+		t.Fatalf("sent %d messages", len(sent))
+	}
+	var mk struct {
+		Keyboard [][]struct {
+			Text string `json:"text"`
+		} `json:"keyboard"`
+		Resize      bool   `json:"resize_keyboard"`
+		Placeholder string `json:"input_field_placeholder"`
+	}
+	if err := json.Unmarshal([]byte(sent[0]["markup"]), &mk); err != nil || len(mk.Keyboard) != 2 || mk.Keyboard[1][0].Text != "Умови доставки" || !mk.Resize || mk.Placeholder == "" {
+		t.Fatalf("markup %q: %v", sent[0]["markup"], err)
+	}
+
+	sent = nil
+	if err := c.SendTextKeyboard(context.Background(), 5, strings.Repeat("речення. ", 1200), []string{"A"}); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range sent {
+		if last := i == len(sent)-1; (m["markup"] != "") != last {
+			t.Fatalf("part %d of %d: markup %q — only the last part carries the keyboard", i+1, len(sent), m["markup"])
 		}
 	}
 }

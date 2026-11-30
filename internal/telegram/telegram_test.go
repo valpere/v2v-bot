@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/go-telegram/bot/models"
@@ -102,18 +103,46 @@ func TestToUpdate(t *testing.T) {
 	}
 }
 
-func TestIsStartCommand(t *testing.T) {
-	yes := []string{"/start", "/start@v2v_demo_bot", "/start deep-link-payload", "  /start  "}
-	no := []string{"start", "/started", "/voice a", "hello /start", ""}
-	for _, s := range yes {
-		if !isStartCommand(s) {
-			t.Errorf("isStartCommand(%q) = false, want true", s)
+func TestParseStartCommand(t *testing.T) {
+	for in, want := range map[string]string{
+		"/start":                            "",
+		"/start@v2v_demo_bot":               "",
+		"  /start  ":                        "",
+		"/start shop_test_sneakers":         "shop_test_sneakers",
+		"/start@v2v_demo_bot shop_x-1":      "shop_x-1",
+		"/start ../etc/passwd":              "", // not a payload: dropped, still a start
+		"/start " + strings.Repeat("a", 65): "",
+		"/start " + strings.Repeat("a", 64): strings.Repeat("a", 64),
+		"/start shop_ok extra":              "shop_ok",
+	} {
+		isStart, param := parseStartCommand(in)
+		if !isStart || param != want {
+			t.Errorf("parseStartCommand(%q) = %v %q, want true %q", in, isStart, param, want)
 		}
 	}
-	for _, s := range no {
-		if isStartCommand(s) {
-			t.Errorf("isStartCommand(%q) = true, want false", s)
+	for _, s := range []string{"start", "/started", "/voice a", "hello /start", ""} {
+		if isStart, _ := parseStartCommand(s); isStart {
+			t.Errorf("parseStartCommand(%q) = true, want false", s)
 		}
+	}
+}
+
+func TestUpdateCarriesTheSender(t *testing.T) {
+	from := &models.User{ID: 7, Username: "owner", FirstName: "Олег"}
+	u, ok := toUpdate(&models.Update{Message: &models.Message{Chat: models.Chat{ID: 7}, From: from, Text: "/start shop_x1"}})
+	if !ok || !u.IsStart || u.StartParam != "shop_x1" || u.Username != "owner" || u.FirstName != "Олег" {
+		t.Fatalf("start: %+v", u)
+	}
+	u, _ = toUpdate(&models.Update{Message: &models.Message{Chat: models.Chat{ID: 7}, From: from, Voice: &models.Voice{FileID: "f"}}})
+	if u.Username != "owner" {
+		t.Fatalf("voice: %+v", u)
+	}
+	u, _ = toUpdate(&models.Update{CallbackQuery: &models.CallbackQuery{ID: "c", From: *from, Data: "topic:a", Message: models.MaybeInaccessibleMessage{Message: &models.Message{Chat: models.Chat{ID: 7}}}}})
+	if u.Username != "owner" || u.FirstName != "Олег" {
+		t.Fatalf("callback: %+v", u)
+	}
+	if u, _ = toUpdate(&models.Update{Message: &models.Message{Chat: models.Chat{ID: 7}, Text: "hi"}}); u.Username != "" {
+		t.Fatalf("no from: %+v", u)
 	}
 }
 

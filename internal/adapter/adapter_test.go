@@ -58,6 +58,16 @@ func (f *fakeTG) SendText(_ context.Context, chat int64, text string) error {
 	f.rec("text:" + text)
 	return nil
 }
+func (f *fakeTG) SendTextKeyboard(_ context.Context, chat int64, text string, replies []string) error {
+	f.mu.Lock()
+	if f.texts == nil {
+		f.texts = map[int64][]string{}
+	}
+	f.texts[chat] = append(f.texts[chat], text)
+	f.mu.Unlock()
+	f.rec("keyboard:" + text + "|" + strings.Join(replies, ";"))
+	return nil
+}
 func (f *fakeTG) calls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -510,5 +520,33 @@ func TestAPaymentThatIsNotOursIsNotForwarded(t *testing.T) {
 	}
 	if len(eng.paid) != 0 || len(tg.textsTo(5)) != 0 {
 		t.Fatalf("engine=%v texts=%v", eng.paid, tg.textsTo(5))
+	}
+}
+
+func TestDeepLinkStartAndSenderReachTheEngine(t *testing.T) {
+	eng := &fakeEngine{reply: func(int64, engineclient.Event) (engineclient.Output, error) {
+		return engineclient.Output{Messages: []engineclient.Message{{Kind: engineclient.KindText, Text: "Вітаю", QuickReplies: []string{"A", "B"}}}}, nil
+	}}
+	a, tg := newAdapter(eng)
+	a.handleUpdate(context.Background(), telegram.Update{ChatID: 1, IsStart: true, StartParam: "shop_x", Username: "owner", FirstName: "Олег"})
+	c := eng.got()
+	if len(c) != 1 || !c[0].ev.Start || c[0].ev.StartParam != "shop_x" || c[0].ev.User == nil || c[0].ev.User.Username != "owner" {
+		t.Fatalf("engine calls: %+v", c)
+	}
+	if got := tg.calls(); len(got) != 1 || got[0] != "keyboard:Вітаю|A;B" {
+		t.Fatalf("delivery: %v", got)
+	}
+
+	a.handleUpdate(context.Background(), telegram.Update{ChatID: 1, Text: "A", Username: "owner"})
+	a.handleUpdate(context.Background(), telegram.Update{ChatID: 1, CallbackID: "cb", CallbackData: "topic:dental", Username: "owner"})
+	for _, call := range eng.got()[1:] {
+		if call.ev.User == nil || call.ev.User.Username != "owner" {
+			t.Fatalf("every event carries the sender: %+v", call.ev)
+		}
+	}
+	// no sender known: no user
+	a.handleUpdate(context.Background(), telegram.Update{ChatID: 2, Text: "hi"})
+	if last := eng.got()[len(eng.got())-1]; last.ev.User != nil {
+		t.Fatalf("an unknown sender must not be sent: %+v", last.ev.User)
 	}
 }

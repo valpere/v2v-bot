@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -34,6 +35,10 @@ type Update struct {
 	VoiceSeconds int    // voice note duration as reported by Telegram; 0 = unknown
 	VoiceBytes   int64  // voice note size as reported by Telegram; 0 = unknown
 	IsStart      bool   // the message is the /start command
+	StartParam   string // the /start payload (a deep link), when well-formed; empty otherwise
+
+	Username  string // the sender (message.from / callback_query.from); empty when unknown
+	FirstName string
 
 	CallbackData string // an inline-keyboard tap's payload; empty for anything else
 	CallbackID   string // that tap's callback query id — AnswerCallback needs it
@@ -77,6 +82,9 @@ type Client interface {
 	SendVoice(ctx context.Context, chatID int64, ogg []byte) error
 	// SendText sends a plain text message.
 	SendText(ctx context.Context, chatID int64, text string) error
+	// SendTextKeyboard sends a plain text message with a reply keyboard: one
+	// button per row, a tap sends its label as an ordinary message.
+	SendTextKeyboard(ctx context.Context, chatID int64, text string, replies []string) error
 	// SendRecordingAction shows the "recording voice" chat action
 	// (server-side it lasts ~5s, so the adapter re-sends it on a ticker).
 	SendRecordingAction(ctx context.Context, chatID int64) error
@@ -166,7 +174,7 @@ func toUpdate(u *models.Update) (Update, bool) {
 		if chatID == 0 {
 			return Update{}, false
 		}
-		return Update{ChatID: chatID, CallbackData: cq.Data, CallbackID: cq.ID}, true
+		return Update{ChatID: chatID, CallbackData: cq.Data, CallbackID: cq.ID, Username: cq.From.Username, FirstName: cq.From.FirstName}, true
 	}
 
 	m := u.Message
@@ -176,26 +184,43 @@ func toUpdate(u *models.Update) (Update, bool) {
 	if sp := m.SuccessfulPayment; sp != nil {
 		return Update{ChatID: m.Chat.ID, Payment: &Payment{OrderID: sp.InvoicePayload, Currency: sp.Currency, Stars: sp.TotalAmount, ChargeID: sp.TelegramPaymentChargeID}}, true
 	}
+	var up Update
 	switch {
 	case m.Voice != nil && m.Voice.FileID != "":
-		return Update{ChatID: m.Chat.ID, VoiceFileID: m.Voice.FileID, VoiceSeconds: m.Voice.Duration, VoiceBytes: m.Voice.FileSize}, true
+		up = Update{ChatID: m.Chat.ID, VoiceFileID: m.Voice.FileID, VoiceSeconds: m.Voice.Duration, VoiceBytes: m.Voice.FileSize}
 	case strings.TrimSpace(m.Text) != "":
-		return Update{ChatID: m.Chat.ID, Text: m.Text, IsStart: isStartCommand(m.Text)}, true
+		up = Update{ChatID: m.Chat.ID, Text: m.Text}
+		up.IsStart, up.StartParam = parseStartCommand(m.Text)
 	default:
 		return Update{}, false // photos, stickers, etc. — not part of the demo
 	}
+	if m.From != nil {
+		up.Username, up.FirstName = m.From.Username, m.From.FirstName
+	}
+	return up, true
 }
 
-func isStartCommand(text string) bool {
+// startParamRe is what Telegram allows in a deep-link payload (t.me/<bot>?start=<payload>).
+var startParamRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// parseStartCommand recognises "/start" and "/start@bot", with the deep-link
+// payload as param; a malformed payload is dropped (still a start).
+func parseStartCommand(text string) (isStart bool, param string) {
 	fields := strings.Fields(text)
 	if len(fields) == 0 {
-		return false
+		return false, ""
 	}
 	cmd := fields[0]
 	if i := strings.IndexByte(cmd, '@'); i >= 0 { // "/start@my_bot"
 		cmd = cmd[:i]
 	}
-	return cmd == "/start"
+	if cmd != "/start" {
+		return false, ""
+	}
+	if len(fields) > 1 && startParamRe.MatchString(fields[1]) {
+		param = fields[1]
+	}
+	return true, param
 }
 
 // MaxVoiceDownloadBytes is the hard ceiling on a downloaded voice file,
@@ -340,6 +365,30 @@ func (c *client) SendText(ctx context.Context, chatID int64, text string) error 
 		})
 		if err != nil {
 			return fmt.Errorf("telegram: sendMessage: %w", err)
+		}
+	}
+	return nil
+}
+
+// replyPlaceholder is the input hint while a reply keyboard is shown.
+const replyPlaceholder = "Напишіть питання…"
+
+func (c *client) SendTextKeyboard(ctx context.Context, chatID int64, text string, replies []string) error {
+	rows := make([][]models.KeyboardButton, len(replies))
+	for i, r := range replies {
+		rows[i] = []models.KeyboardButton{{Text: r}}
+	}
+	parts := splitText(text, maxMessageRunes)
+	for i, part := range parts {
+		p := &bot.SendMessageParams{ChatID: chatID, Text: part}
+		if i == len(parts)-1 { // the keyboard belongs under the last part
+			p.ReplyMarkup = &models.ReplyKeyboardMarkup{Keyboard: rows, ResizeKeyboard: true, InputFieldPlaceholder: replyPlaceholder}
+		}
+		if err := withRetry(ctx, func() error {
+			_, err := c.b.SendMessage(ctx, p)
+			return err
+		}); err != nil {
+			return fmt.Errorf("telegram: sendMessage (keyboard): %w", err)
 		}
 	}
 	return nil

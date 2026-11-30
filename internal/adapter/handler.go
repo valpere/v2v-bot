@@ -88,7 +88,7 @@ func (a *Adapter) handleUpdate(ctx context.Context, u telegram.Update) {
 		var out engineclient.Output
 		failed := false
 		if id, ok := strings.CutPrefix(u.CallbackData, topicCallbackPrefix); ok && id != "" {
-			out, failed = a.turn(ctx, u.ChatID, engineclient.Event{Pick: id}, false)
+			out, failed = a.turn(ctx, u.ChatID, engineclient.Event{Pick: id, User: userOf(u)}, false)
 		} else {
 			log.Printf("unknown topic callback (chat %d): %q", u.ChatID, u.CallbackData)
 		}
@@ -108,11 +108,12 @@ func (a *Adapter) handleUpdate(ctx context.Context, u telegram.Update) {
 		}
 		ev, busy = engineclient.Event{Voice: v}, true
 	case u.IsStart:
-		ev = engineclient.Event{Start: true}
+		ev = engineclient.Event{Start: true, StartParam: u.StartParam}
 	default:
 		ev = engineclient.Event{Text: u.Text}
 		busy = u.Text != "" && !strings.HasPrefix(strings.TrimSpace(u.Text), "/")
 	}
+	ev.User = userOf(u)
 	out, failed := a.turn(ctx, u.ChatID, ev, busy)
 	a.finish(ctx, u.ChatID, out, failed)
 }
@@ -159,6 +160,12 @@ func (a *Adapter) deliver(ctx context.Context, chatID int64, out engineclient.Ou
 	for _, m := range out.Messages {
 		switch m.Kind {
 		case engineclient.KindText:
+			if len(m.QuickReplies) > 0 {
+				if err := a.tg.SendTextKeyboard(ctx, chatID, m.Text, m.QuickReplies); err != nil {
+					log.Printf("send (chat %d): %v", chatID, err)
+				}
+				continue
+			}
 			a.send(ctx, chatID, m.Text)
 		case engineclient.KindVoice:
 			if err := a.tg.SendVoice(ctx, chatID, m.OGG); err != nil {
@@ -174,4 +181,12 @@ func (a *Adapter) deliver(ctx context.Context, chatID int64, out engineclient.Ou
 			}
 		}
 	}
+}
+
+// userOf is the sender for the engine; nil when Telegram did not say.
+func userOf(u telegram.Update) *engineclient.User {
+	if u.Username == "" && u.FirstName == "" {
+		return nil
+	}
+	return &engineclient.User{Username: u.Username, FirstName: u.FirstName}
 }
